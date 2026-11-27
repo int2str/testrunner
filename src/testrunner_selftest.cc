@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <limits>
+#include <optional>
 #include <source_location>
 #include <stdexcept>
 #include <string>
@@ -227,6 +228,23 @@ enum Plain : char { first = 'a' };
             std::string{"[true, false]"});
   const int numbers[] = {4, 5};
   expect_eq(describe(numbers), std::string{"[4, 5]"});
+}
+
+[[=test]] void prints_optionals() {
+  expect_eq(describe(std::nullopt), std::string{"std::nullopt"});
+  expect_eq(describe(std::optional<int>{}), std::string{"std::nullopt"});
+  expect_eq(describe(std::optional<int>{42}), std::string{"optional(42)"});
+  expect_eq(describe(std::optional<std::string>{"hi"}),
+            std::string{"optional(\"hi\")"});
+  expect_eq(describe(std::optional<std::optional<int>>{std::optional<int>{}}),
+            std::string{"optional(std::nullopt)"});
+  expect_eq(describe(std::vector<std::optional<int>>{1, std::nullopt}),
+            std::string{"[optional(1), std::nullopt]"});
+  expect_eq(
+      failure_message([] { expect_eq(std::optional<int>{42}, std::nullopt); }),
+      std::string{"expect_eq: values differ\n"
+                  "  lhs: optional(42)\n"
+                  "  rhs: std::nullopt"});
 }
 
 [[=test]] void caps_ranges() {

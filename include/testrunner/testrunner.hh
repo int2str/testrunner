@@ -162,6 +162,15 @@ concept UserPrintable = requires(std::string& out, const T& value) {
 };
 
 template <typename T>
+inline constexpr bool is_optional = false;
+
+template <typename T>
+inline constexpr bool is_optional<std::optional<T>> = true;
+
+template <typename T>
+concept Optional = is_optional<std::remove_cv_t<T>>;
+
+template <typename T>
 concept Iterable = requires(const T& range) {
   std::begin(range);
   std::end(range);
@@ -354,6 +363,17 @@ inline void append_value(std::string& out, const T& value) {
     append_enum(out, value);
   } else if constexpr (std::is_null_pointer_v<T>) {
     out += "nullptr";
+  } else if constexpr (std::same_as<std::remove_cv_t<T>, std::nullopt_t>) {
+    out += "std::nullopt";
+  } else if constexpr (Optional<T>) {
+    // C++26 makes std::optional a range; handle it before PrintableRange.
+    if (value.has_value()) {
+      out += "optional(";
+      append_value<Depth>(out, *value);
+      out += ')';
+    } else {
+      out += "std::nullopt";
+    }
   } else if constexpr (std::is_array_v<T> and std::same_as<Element, char>) {
     // Bounded by the array: it need not be terminated.
     const auto* const end = std::find(std::begin(value), std::end(value), '\0');
