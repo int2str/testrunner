@@ -645,7 +645,14 @@ consteval auto collect_tests() {
                   std::string_view{std::define_static_string(
                       "testrunner: a test must be 'void name()': " +
                       qualified_name(function))});
-    if constexpr (is_void_function) {
+    constexpr bool has_single_annotation =
+        annotations_of_with_type(function, ^^TestAnnotation).size() == 1;
+    static_assert(has_single_annotation,
+                  std::string_view{std::define_static_string(
+                      "testrunner: a test must have only one [[=test]] or "
+                      "[[=test_must_fail]] annotation: " +
+                      qualified_name(function))});
+    if constexpr (is_void_function and has_single_annotation) {
       constexpr auto annotation = [:constant_of(
           annotations_of_with_type(function, ^^TestAnnotation)[0]):];
       cases.at(index++) = {
