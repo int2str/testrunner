@@ -26,7 +26,7 @@ your_first_test.cc:
     #include <testrunner/testrunner.hh>
 
     TEST(ThisTestNeverFails) {
-      TestRunner::assert_true(true);
+      testrunner::assert_true(true);
     }
 
 That's it :)

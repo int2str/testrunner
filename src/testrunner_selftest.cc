@@ -19,7 +19,7 @@
 
 // NOLINTBEGIN(*-magic-numbers)
 
-namespace TestRunner {
+namespace testrunner {
 
 TEST(AssertTrue) { assert_true(true); }
 TEST_MUST_FAIL(AssertTrueFail) { assert_true(false); }
@@ -47,6 +47,6 @@ TEST_MUST_FAIL(ExpectApproxEqDoubleFail) { expect_approx_eq(1.0, 2.0); }
 
 TEST_MUST_FAIL(ForcedFail) { fail("Forced fail"); }
 
-}  // namespace TestRunner
+}  // namespace testrunner
 
 // NOLINTEND(*-magic-numbers)

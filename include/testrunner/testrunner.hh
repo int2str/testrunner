@@ -24,7 +24,7 @@
 #include <string_view>
 #include <vector>
 
-namespace TestRunner {
+namespace testrunner {
 
 enum class OutputMode : uint8_t { QUIET = 0, COMPACT, VERBOSE, TIMING };
 
@@ -45,9 +45,9 @@ struct AssertionFailure : std::runtime_error {
       : std::runtime_error(std::string(message)), where(location) {}
 };
 
-};  // namespace TestRunner
+};  // namespace testrunner
 
-namespace TestRunner::detail {
+namespace testrunner::detail {
 
 class Test {
  public:
@@ -87,9 +87,9 @@ class Runner {
   std::vector<const Test*> tests_;
 };
 
-}  // namespace TestRunner::detail
+}  // namespace testrunner::detail
 
-namespace TestRunner {
+namespace testrunner {
 
 // ---------------------------------------------------------------------------
 // Assertion functions (formerly macros)
@@ -162,9 +162,9 @@ inline void expect_approx_eq(
 
 #define TEST(NAME)                                                         \
   namespace {                                                              \
-  struct NAME : TestRunner::detail::Test {                                 \
+  struct NAME : testrunner::detail::Test {                                 \
     NAME() noexcept : Test(#NAME, std::source_location::current(), true) { \
-      TestRunner::detail::Runner::add(this);                               \
+      testrunner::detail::Runner::add(this);                               \
     }                                                                      \
                                                                            \
    protected:                                                              \
@@ -176,9 +176,9 @@ inline void expect_approx_eq(
 
 #define TEST_MUST_FAIL(NAME)                                                \
   namespace {                                                               \
-  struct NAME : TestRunner::detail::Test {                                  \
+  struct NAME : testrunner::detail::Test {                                  \
     NAME() noexcept : Test(#NAME, std::source_location::current(), false) { \
-      TestRunner::detail::Runner::add(this);                                \
+      testrunner::detail::Runner::add(this);                                \
     }                                                                       \
                                                                             \
    protected:                                                               \
@@ -201,13 +201,13 @@ inline void expect_approx_eq(
       did_throw = true;                            \
     }                                              \
     if (!did_throw)                                \
-      throw TestRunner::AssertionFailure(          \
+      throw testrunner::AssertionFailure(          \
           "EXPECT_THROW: statement did not throw", \
           std::source_location::current());        \
   }
 
 // NOLINTEND(cppcoreguidelines-macro-usage)
 
-}  // namespace TestRunner
+}  // namespace testrunner
 
 #endif  // TESTRUNNER_CORE_H

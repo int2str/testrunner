@@ -25,7 +25,7 @@
 #include <string>
 #include <string_view>
 
-namespace TestRunner::detail {
+namespace testrunner::detail {
 
 using namespace std::literals;
 
@@ -176,4 +176,4 @@ auto Runner::get() noexcept -> Runner& {
   return failed;
 }
 
-}  // namespace TestRunner::detail
+}  // namespace testrunner::detail

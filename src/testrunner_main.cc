@@ -41,21 +41,21 @@ void usage(std::string_view path) {
 auto main(int argc, char* argv[]) -> int {
   try {
     const auto args = std::span(argv, static_cast<size_t>(argc));
-    auto parameters = TestRunner::Parameters{};
+    auto parameters = testrunner::Parameters{};
 
     for (auto arg_it = std::next(args.begin()); arg_it < args.end(); ++arg_it) {
       const auto flag = std::string_view{*arg_it};
       if (flag == "-v") {
-        parameters.output_mode = TestRunner::OutputMode::VERBOSE;
+        parameters.output_mode = testrunner::OutputMode::VERBOSE;
 
       } else if (flag == "-t") {
-        parameters.output_mode = TestRunner::OutputMode::TIMING;
+        parameters.output_mode = testrunner::OutputMode::TIMING;
 
       } else if (flag == "-q") {
-        parameters.output_mode = TestRunner::OutputMode::QUIET;
+        parameters.output_mode = testrunner::OutputMode::QUIET;
 
       } else if (flag == "-c") {
-        parameters.on_error = TestRunner::OnError::CONTINUE;
+        parameters.on_error = testrunner::OnError::CONTINUE;
 
       } else if (flag == "-1") {
         if (++arg_it == args.end()) {
@@ -71,7 +71,7 @@ auto main(int argc, char* argv[]) -> int {
       }
     }
 
-    return (TestRunner::detail::Runner::run(parameters) == 0 ? 0 : 1);
+    return (testrunner::detail::Runner::run(parameters) == 0 ? 0 : 1);
   } catch (const std::exception& exception) {
     std::fputs(exception.what(), stderr);
     return 3;
