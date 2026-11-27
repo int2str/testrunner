@@ -931,14 +931,15 @@ inline auto Runner::run_tests(const Parameters& parameters) const
   return results.failed;
 }
 
-inline void usage(std::string_view program) {
-  print(stdout, "Usage: ", program,
-        " [-v] [-q] [-c] [-1 <test_name>] [-h]\n\n"
-        "  -1  Run single test case <test_name>\n"
+inline void usage(std::string_view program, std::FILE* out = stdout) {
+  print(out, "Usage: ", program,
+        " [-v] [-t] [-q] [-c] [-1 <test_name>] [-h]\n\n"
+        "  -1  Run only tests whose name starts with <test_name>\n"
         "  -c  Continue after a test fails\n"
         "  -v  Verbose output; lists all test results\n"
         "  -t  Verbose output with timing for each test\n"
-        "  -q  Quiet mode; only reports failures\n\n"
+        "  -q  Quiet mode; only reports failures\n"
+        "  -h  Show this help message\n\n"
         "      Default output mode is 'compact', which reports test\n"
         "      statistics. Use -q for less detail and -v for more.\n\n");
 }
@@ -978,13 +979,17 @@ inline auto run(int argc, char** argv) -> int {
       } else if (flag == "-1") {
         if (++flag_it == flags.end()) {
           detail::print(stderr, "Must specify test name for '-1' flag.\n\n");
-          detail::usage(program);
+          detail::usage(program, stderr);
           return 1;
         }
         parameters.test_name = std::string_view{*flag_it};
 
-      } else {
+      } else if (flag == "-h") {
         detail::usage(program);
+        return 0;
+
+      } else {
+        detail::usage(program, stderr);
         return 2;
       }
     }
