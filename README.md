@@ -59,6 +59,17 @@ That's it :)
 - End each test namespace with `consteval { register_tests(); }`. It registers the tests declared before it, in order. Use one test namespace per file.
 - Mistakes are compile errors: no tests in the namespace, or a test that isn't `void name()`.
 - Test names include their namespace, such as `math_tests::addition`. A failure is reported at the assertion's `file:line:col`.
+- `expect_eq`, `expect_ne` and `expect_approx_eq` print both values when they fail:
+
+      math_tests.cc:7:43: expect_eq: values differ
+        lhs: 4
+        rhs: 5
+
+  Numbers, `bool`, characters, strings, pointers, enums (by name) and ranges print out of the box. Strings are escaped and truncated, and ranges are capped. Other types print as `<unprintable T>`. To print your own type, declare a `testrunner_print` function next to it:
+
+      void testrunner_print(std::string& out, const Point& point) {
+        out += '(' + std::to_string(point.x) + ", " + std::to_string(point.y) + ')';
+      }
 
 Command line options (`-h` for help):
 

@@ -42,6 +42,7 @@
 #include <ctime>
 #include <exception>
 #include <functional>
+#include <initializer_list>
 #include <optional>
 #include <source_location>
 #include <span>
@@ -113,7 +114,371 @@ class Runner {
   std::vector<const TestCase*> tests_;
 };
 
+inline constexpr std::size_t NUMBER_BUFFER_SIZE = 32;  // fits any integer,
+                                                       // shortest float or
+                                                       // "%.4f" of a duration
+
+using NumberBuffer = std::array<char, NUMBER_BUFFER_SIZE>;
+
+// One past the last character, for std::to_chars. (std::to_address would need
+// <memory>, which adds ~0.1 s to every test file's compile time.)
+inline auto buffer_end(NumberBuffer& buffer) noexcept -> char* {
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+  return buffer.data() + buffer.size();
+}
+
 }  // namespace testrunner::detail
+
+// ---------------------------------------------------------------------------
+// Value printing, for assertion failure messages. It runs only when an
+// assertion fails, and never stops a comparison from compiling: a type it
+// cannot print comes out as <unprintable T>. To print your own type, declare
+// this next to it (it is found by argument-dependent lookup):
+//
+//   void testrunner_print(std::string& out, const Point& point);
+//
+// Printing is defensive: strings are escaped (no raw control characters or
+// non-ASCII bytes reach the terminal) and truncated, ranges are capped, and an
+// exception thrown while printing is replaced by a placeholder.
+// ---------------------------------------------------------------------------
+
+namespace testrunner::detail {
+
+inline constexpr std::size_t MAX_PRINTED_CHARS    = 256;  // per string
+inline constexpr std::size_t MAX_PRINTED_ELEMENTS = 32;   // per range
+inline constexpr int MAX_PRINT_DEPTH              = 4;    // nested ranges
+
+template <typename T>
+concept Char = std::same_as<T, char> or std::same_as<T, signed char> or
+               std::same_as<T, unsigned char> or std::same_as<T, char8_t>;
+
+template <typename T>
+concept WideChar = std::same_as<T, wchar_t> or std::same_as<T, char16_t> or
+                   std::same_as<T, char32_t>;
+
+template <typename T>
+concept UserPrintable = requires(std::string& out, const T& value) {
+  testrunner_print(out, value);
+};
+
+template <typename T>
+concept Iterable = requires(const T& range) {
+  std::begin(range);
+  std::end(range);
+};
+
+template <typename T>
+using element_t =
+    std::remove_cvref_t<decltype(*std::begin(std::declval<const T&>()))>;
+
+// A range whose elements are the range type itself (std::filesystem::path)
+// would recurse forever; such types are not printed as ranges.
+template <typename T>
+concept PrintableRange =
+    Iterable<T> and not std::same_as<element_t<T>, std::remove_cv_t<T>>;
+
+template <typename T>
+inline void append_number(std::string& out, T value) {
+  NumberBuffer buffer{};
+  std::to_chars_result result{};
+  if constexpr (std::floating_point<T>) {
+    result = std::to_chars(buffer.data(), buffer_end(buffer), value,
+                           std::chars_format::general);
+  } else {
+    result = std::to_chars(buffer.data(), buffer_end(buffer), value);
+  }
+  if (result.ec == std::errc{}) {
+    out.append(buffer.data(), result.ptr);
+  } else {
+    out += '?';
+  }
+}
+
+enum class HexCase : uint8_t { LOWER, UPPER };
+
+// At least MinDigits hex digits, zero-padded.
+template <std::size_t MinDigits, HexCase Case = HexCase::LOWER>
+inline void append_hex(std::string& out, std::uintmax_t value) {
+  constexpr int HEX = 16;
+  NumberBuffer buffer{};
+  const auto result =
+      std::to_chars(buffer.data(), buffer_end(buffer), value, HEX);
+  const auto digits = std::string_view(buffer.data(), result.ptr);
+  if (digits.size() < MinDigits) {
+    out.append(MinDigits - digits.size(), '0');
+  }
+  for (const char digit : digits) {
+    const bool letter = digit >= 'a' and digit <= 'f';
+    out += (Case == HexCase::UPPER and letter)
+               ? static_cast<char>(digit - 'a' + 'A')
+               : digit;
+  }
+}
+
+// One character, as it would be written inside `quote`s in C++ source.
+inline void append_escaped(std::string& out, char character, char quote) {
+  constexpr unsigned char FIRST_PRINTABLE = 0x20;
+  constexpr unsigned char LAST_PRINTABLE  = 0x7e;
+  switch (character) {
+    case '\\':
+      out += "\\\\";
+      return;
+    case '\n':
+      out += "\\n";
+      return;
+    case '\r':
+      out += "\\r";
+      return;
+    case '\t':
+      out += "\\t";
+      return;
+    case '\0':
+      out += "\\0";
+      return;
+    default:
+      break;
+  }
+  const auto byte = static_cast<unsigned char>(character);
+  if (character == quote) {
+    out += '\\';
+    out += character;
+  } else if (byte >= FIRST_PRINTABLE and byte <= LAST_PRINTABLE) {
+    out += character;
+  } else {
+    out += "\\x";
+    append_hex<2>(out, byte);
+  }
+}
+
+// "text", escaped. Longer text is cut at MAX_PRINTED_CHARS and followed by its
+// full size, or by just "..." when the size isn't known (C strings).
+inline void append_quoted(std::string& out, std::string_view text,
+                          bool size_known = true) {
+  out += '"';
+  for (const char character : text.substr(0, MAX_PRINTED_CHARS)) {
+    append_escaped(out, character, '"');
+  }
+  out += '"';
+  if (text.size() > MAX_PRINTED_CHARS) {
+    out += "...";
+    if (size_known) {
+      out += " (";
+      append_number(out, text.size());
+      out += " bytes)";
+    }
+  }
+}
+
+// Reads at most MAX_PRINTED_CHARS + 1 characters, so a string that is missing
+// its terminator is not followed far.
+inline void append_c_string(std::string& out, const char* text) {
+  std::size_t length = 0;
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+  while (length <= MAX_PRINTED_CHARS and text[length] != '\0') {
+    ++length;
+  }
+  append_quoted(out, std::string_view(text, length), false);
+}
+
+// 0x7ffe..., followed by the text for a C string. nullptr when null.
+template <typename Pointer>
+inline void append_pointer(std::string& out, Pointer pointer) {
+  if (pointer == nullptr) {
+    out += "nullptr";
+    return;
+  }
+  constexpr std::size_t MIN_DIGITS = 4;
+  out += "0x";
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+  append_hex<MIN_DIGITS>(out, reinterpret_cast<std::uintptr_t>(pointer));
+  if constexpr (std::same_as<
+                    std::remove_const_t<std::remove_pointer_t<Pointer>>,
+                    char>) {
+    // expect_eq compares C strings by address; show the text as well.
+    out += ' ';
+    append_c_string(out, pointer);
+  }
+}
+
+template <typename T>
+inline void append_enum(std::string& out, T value);
+
+template <typename T>
+inline void append_unprintable(std::string& out);
+
+template <int Depth, typename T>
+inline void append_value(std::string& out, const T& value);
+
+template <int Depth, typename T>
+inline void append_range(std::string& out, const T& range) {
+  if constexpr (Depth >= MAX_PRINT_DEPTH) {
+    out += "[...]";
+    return;
+  }
+  out += '[';
+  std::size_t count = 0;
+  for (const auto& element : range) {
+    if (count != 0) {
+      out += ", ";
+    }
+    if (count == MAX_PRINTED_ELEMENTS) {
+      out += "...";  // not counted: the range may be long or endless
+      break;
+    }
+    append_value<Depth + 1>(out, element);
+    ++count;
+  }
+  out += ']';
+}
+
+template <int Depth, typename T>
+inline void append_value(std::string& out, const T& value) {
+  using Element = std::remove_cv_t<std::remove_extent_t<T>>;
+
+  if constexpr (UserPrintable<T>) {
+    testrunner_print(out, value);
+  } else if constexpr (std::same_as<T, bool>) {
+    out += value ? "true" : "false";
+  } else if constexpr (Char<T>) {
+    out += '\'';
+    append_escaped(out, static_cast<char>(value), '\'');
+    out += "' (";
+    append_number(out, +value);
+    out += ')';
+  } else if constexpr (WideChar<T>) {
+    out += "U+";
+    append_hex<4, HexCase::UPPER>(out, static_cast<std::uint32_t>(value));
+  } else if constexpr (std::integral<T> or std::floating_point<T>) {
+    append_number(out, value);
+  } else if constexpr (std::is_enum_v<T>) {
+    append_enum(out, value);
+  } else if constexpr (std::is_null_pointer_v<T>) {
+    out += "nullptr";
+  } else if constexpr (std::is_array_v<T> and std::same_as<Element, char>) {
+    // Bounded by the array: it need not be terminated.
+    const auto* const end = std::find(std::begin(value), std::end(value), '\0');
+    append_quoted(out, std::string_view(std::begin(value), end));
+  } else if constexpr (std::is_pointer_v<T>) {
+    append_pointer(out, value);
+  } else if constexpr (std::convertible_to<const T&, std::string_view>) {
+    append_quoted(out, std::string_view(value));
+  } else if constexpr (PrintableRange<T>) {
+    append_range<Depth>(out, value);
+  } else {
+    append_unprintable<T>(out);
+  }
+}
+
+// The value as text for a failure message. Never throws for the value's sake:
+// if printing it throws, the text is a placeholder instead.
+template <typename T>
+inline auto describe(const T& value) -> std::string {
+  std::string text;
+  try {
+    append_value<0>(text, value);
+  } catch (...) {
+    text = "<exception while printing value>";
+  }
+  return text;
+}
+
+// What expect_eq and expect_ne need: `lhs == rhs`, usable as a bool. Unlike
+// std::equality_comparable_with this does not require each side to compare
+// with itself, which rules out string literals: char[N] == char[N] is
+// ill-formed in C++26, so expect_eq(text, "literal") would not compile.
+template <typename A, typename B>
+concept ComparableWith = requires(const A& lhs, const B& rhs) {
+  { lhs == rhs } -> std::convertible_to<bool>;
+};
+
+struct LabeledValue {
+  std::string_view label;
+  std::string text;
+};
+
+// message, then one "  label: value" line per value.
+[[noreturn]] inline void throw_failure(
+    std::string_view message, std::initializer_list<LabeledValue> values,
+    std::source_location location) {
+  std::string text{message};
+  for (const auto& value : values) {
+    text += "\n  ";
+    text += value.label;
+    text += value.text;
+  }
+  throw AssertionFailure(text, location);
+}
+
+}  // namespace testrunner::detail
+
+#ifdef __cpp_impl_reflection
+
+// clang-format does not understand C++26 reflection yet.
+// clang-format off
+
+namespace testrunner::detail {
+
+template <typename T>
+inline constexpr std::string_view type_name =
+    std::define_static_string(display_string_of(^^T));
+
+template <typename T>
+inline constexpr std::string_view enum_name =
+    has_identifier(^^T) ? std::define_static_string(identifier_of(^^T)) : "";
+
+template <typename T>
+inline constexpr auto enumerators =
+    std::define_static_array(enumerators_of(^^T));
+
+// Color::green, or Color(7) for a value without an enumerator.
+template <typename T>
+inline void append_enum(std::string& out, T value) {
+  template for (constexpr auto enumerator : enumerators<T>) {
+    if (value == [:enumerator:]) {
+      constexpr std::string_view name =
+          std::define_static_string(identifier_of(enumerator));
+      if (not enum_name<T>.empty()) {
+        out += enum_name<T>;
+        out += "::";
+      }
+      out += name;
+      return;
+    }
+  }
+  out += enum_name<T>;
+  out += '(';
+  append_number(out, +std::to_underlying(value));
+  out += ')';
+}
+
+template <typename T>
+inline void append_unprintable(std::string& out) {
+  out += "<unprintable ";
+  out += type_name<T>;
+  out += '>';
+}
+
+}  // namespace testrunner::detail
+
+// clang-format on
+
+#else  // no reflection: no names
+
+namespace testrunner::detail {
+
+template <typename T>
+inline void append_enum(std::string& out, T value) {
+  append_number(out, +std::to_underlying(value));
+}
+
+template <typename T>
+inline void append_unprintable(std::string& out) {
+  out += "<unprintable>";
+}
+
+}  // namespace testrunner::detail
+
+#endif  // __cpp_impl_reflection
 
 namespace testrunner {
 
@@ -140,24 +505,34 @@ inline void assert_false(
 }
 
 template <typename A, typename B>
-  requires std::equality_comparable_with<A, B>
+  requires detail::ComparableWith<A, B>
 inline void expect_eq(
     const A& lhs, const B& rhs,
     std::string_view message      = "expect_eq: values differ",
     std::source_location location = std::source_location::current()) {
   if (!(lhs == rhs)) {
-    throw AssertionFailure(message, location);
+    detail::throw_failure(message,
+                          {
+                              {.label = "lhs: ", .text = detail::describe(lhs)},
+                              {.label = "rhs: ", .text = detail::describe(rhs)},
+                          },
+                          location);
   }
 }
 
 template <typename A, typename B>
-  requires std::equality_comparable_with<A, B>
+  requires detail::ComparableWith<A, B>
 inline void expect_ne(
     const A& lhs, const B& rhs,
     std::string_view message      = "expect_ne: values are equal",
     std::source_location location = std::source_location::current()) {
   if (lhs == rhs) {
-    throw AssertionFailure(message, location);
+    detail::throw_failure(message,
+                          {
+                              {.label = "lhs: ", .text = detail::describe(lhs)},
+                              {.label = "rhs: ", .text = detail::describe(rhs)},
+                          },
+                          location);
   }
 }
 
@@ -168,8 +543,17 @@ inline void expect_approx_eq(
     std::string_view message = "expect_approx_eq: difference exceeds epsilon",
     std::source_location location = std::source_location::current()) {
   const T delta = (first > second) ? (first - second) : (second - first);
-  if (delta > epsilon) {
-    throw AssertionFailure(message, location);
+  // !(delta <= epsilon) so that a NaN on either side fails.
+  if (!(delta <= epsilon)) {
+    detail::throw_failure(
+        message,
+        {
+            {.label = "first:   ", .text = detail::describe(first)},
+            {.label = "second:  ", .text = detail::describe(second)},
+            {.label = "delta:   ", .text = detail::describe(delta)},
+            {.label = "epsilon: ", .text = detail::describe(epsilon)},
+        },
+        location);
   }
 }
 
@@ -321,18 +705,7 @@ inline constexpr std::string_view GREEN = "\033[32m";
 inline constexpr std::string_view RED   = "\033[31m";
 inline constexpr std::string_view NOCOL = "\033[0m";
 
-inline constexpr std::size_t SEPARATOR_WIDTH    = 72;
-inline constexpr std::size_t NUMBER_BUFFER_SIZE = 32;  // fits any integer or
-                                                       // "%.4f" of a duration
-
-using NumberBuffer = std::array<char, NUMBER_BUFFER_SIZE>;
-
-// One past the last character, for std::to_chars. (std::to_address would need
-// <memory>, which adds ~0.1 s to every test file's compile time.)
-inline auto buffer_end(NumberBuffer& buffer) noexcept -> char* {
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-  return buffer.data() + buffer.size();
-}
+inline constexpr std::size_t SEPARATOR_WIDTH = 72;
 
 inline void write(std::FILE* out, std::string_view text) noexcept {
   std::fwrite(text.data(), 1, text.size(), out);
