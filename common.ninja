@@ -25,11 +25,9 @@ rule run
   description = RUN [$name] $in
   pool = console
 
-build $b/testrunner.o: cxx src/testrunner.cc
-build $b/testrunner_main.o: cxx src/testrunner_main.cc
+build $b/main.o: cxx src/main.cc
 build $b/testrunner_selftest.o: cxx src/testrunner_selftest.cc
 
-build $b/test: link $b/testrunner.o $b/testrunner_main.o $
-    $b/testrunner_selftest.o
+build $b/test: link $b/main.o $b/testrunner_selftest.o
 
 build test-$name: run $b/test
