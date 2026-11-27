@@ -14,11 +14,14 @@
 // it online at <http://www.gnu.org/licenses/>.
 
 #include <cstddef>  // IWYU pragma: keep; For size_t
+#include <cstdio>
+#include <exception>
+#include <iterator>
 #include <print>
 #include <span>
 #include <string_view>
 
-#include "testrunner/testrunner.h"
+#include "testrunner/testrunner.hh"
 
 namespace {
 
@@ -36,36 +39,41 @@ void usage(std::string_view path) {
 }  // namespace
 
 auto main(int argc, char* argv[]) -> int {
-  const auto args = std::span(argv, static_cast<size_t>(argc));
-  auto parameters = TestRunner::Parameters{};
+  try {
+    const auto args = std::span(argv, static_cast<size_t>(argc));
+    auto parameters = TestRunner::Parameters{};
 
-  for (auto arg_it = std::next(args.begin()); arg_it < args.end(); ++arg_it) {
-    const auto flag = std::string_view{*arg_it};
-    if (flag == "-v") {
-      parameters.output_mode = TestRunner::OutputMode::VERBOSE;
+    for (auto arg_it = std::next(args.begin()); arg_it < args.end(); ++arg_it) {
+      const auto flag = std::string_view{*arg_it};
+      if (flag == "-v") {
+        parameters.output_mode = TestRunner::OutputMode::VERBOSE;
 
-    } else if (flag == "-t") {
-      parameters.output_mode = TestRunner::OutputMode::TIMING;
+      } else if (flag == "-t") {
+        parameters.output_mode = TestRunner::OutputMode::TIMING;
 
-    } else if (flag == "-q") {
-      parameters.output_mode = TestRunner::OutputMode::QUIET;
+      } else if (flag == "-q") {
+        parameters.output_mode = TestRunner::OutputMode::QUIET;
 
-    } else if (flag == "-c") {
-      parameters.on_error = TestRunner::OnError::CONTINUE;
+      } else if (flag == "-c") {
+        parameters.on_error = TestRunner::OnError::CONTINUE;
 
-    } else if (flag == "-1") {
-      if (++arg_it == args.end()) {
-        std::println(stderr, "Must specify test name for '-1' flag.\n");
-        usage(args[0]);
-        return 1;
+      } else if (flag == "-1") {
+        if (++arg_it == args.end()) {
+          std::println(stderr, "Must specify test name for '-1' flag.\n");
+          usage(args.front());
+          return 1;
+        }
+        parameters.test_name = std::string_view{*arg_it};
+
+      } else {
+        usage(args.front());
+        return 2;
       }
-      parameters.test_name = std::string_view{*arg_it};
-
-    } else {
-      usage(args[0]);
-      return 2;
     }
-  }
 
-  return (TestRunner::detail::Runner::run(parameters) == 0 ? 0 : 1);
+    return (TestRunner::detail::Runner::run(parameters) == 0 ? 0 : 1);
+  } catch (const std::exception& exception) {
+    std::fputs(exception.what(), stderr);
+    return 3;
+  }
 }

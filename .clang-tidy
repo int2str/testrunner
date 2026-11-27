@@ -5,7 +5,9 @@ Checks: >
   -cert-*,
   -fuchsia-*,
   -hicpp-*,
+  -llvm-*,
   -llvmlibc-*,
+  -zircon-*,
 
 WarningsAsErrors: false
 FormatStyle: file

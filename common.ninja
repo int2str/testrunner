@@ -1,0 +1,35 @@
+# Rules and targets shared by all compiler configurations.
+# Included by gcc.ninja / clang.ninja, which set: name, cxx, std
+
+builddir = build
+b = $builddir/$name
+
+warnings = -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Wold-style-cast $
+    -Wcast-align -Wnon-virtual-dtor -Werror
+cflags = $std $warnings -Os -g -gdwarf-4 $
+    -ffunction-sections -fdata-sections -fmerge-all-constants -Iinclude
+ldflags = -Wl,--gc-sections -Wl,--relax
+
+rule cxx
+  command = $cxx -MMD -MF $out.d $cflags -c $in -o $out
+  description = C++ [$name] $out
+  depfile = $out.d
+  deps = gcc
+
+rule link
+  command = $cxx $cflags $ldflags -o $out $in
+  description = LNK [$name] $out
+
+rule run
+  command = $in -v
+  description = RUN [$name] $in
+  pool = console
+
+build $b/testrunner.o: cxx src/testrunner.cc
+build $b/testrunner_main.o: cxx src/testrunner_main.cc
+build $b/testrunner_selftest.o: cxx src/testrunner_selftest.cc
+
+build $b/test: link $b/testrunner.o $b/testrunner_main.o $
+    $b/testrunner_selftest.o
+
+build test-$name: run $b/test

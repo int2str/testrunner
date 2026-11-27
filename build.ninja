@@ -1,53 +1,25 @@
-cxx = clang++
-ar = ar
+# ninja                 build + test with GCC (default)
+# ninja test-clang      build + test with Clang
+# ninja test            build + test with both
+# ninja -f clang.ninja  use one configuration on its own
+# ninja tidy            run clang-tidy (uses the Clang compile commands)
 
 builddir = build
-b = $builddir
 
-cflags = -Os -g -std=c++23 -Wextra -Wconversion -Wall -pedantic -Werror $
-    -ffunction-sections -fdata-sections -fmerge-all-constants $
-    -gdwarf-4 $
-    -Iinclude
-ldflags = -Wl,--gc-sections -Wl,--relax -L$b 
+subninja gcc.ninja
+subninja clang.ninja
 
-rule cxx
-    command = $cxx -MMD -MF $out.d $cflags -c $in -o $out
-    description = C++ $out
-    depfile = $out.d
-
-rule link
-    command = $cxx $cflags $ldflags -o $out $in $libs
-    description = LNK $out
-
-rule ar
-    command = $ar rcs $out $in
-    description = LIB $out
-
-rule run
-    command = $in -v
-    description = RUN $in
-
-rule size
-    command = size $in
+build test: phony test-gcc test-clang
+default test-gcc
 
 rule compdb
-    command = ninja -t compdb > $out
-    generator = true
-    description = COMPDB
+  command = ninja -f clang.ninja -t compdb cxx > $out
+  description = COMPDB $out
+  generator = true
 
 rule tidy
-    command = clang-tidy -p . --quiet --header-filter=.* src/*.cc
-    description = TIDY
+  command = clang-tidy -p . --quiet --header-filter=.* src/*.cc
+  description = TIDY
 
-build $b/test: link $b/testrunner.o $b/testrunner_main.o $
-  $b/testrunner_selftest.o
-build $b/testrunner.o: cxx src/testrunner.cc
-build $b/testrunner_main.o: cxx src/testrunner_main.cc
-build $b/testrunner_selftest.o: cxx src/testrunner_selftest.cc
-
-build test: run $b/test
-default test
-
+build compile_commands.json: compdb | clang.ninja common.ninja
 build tidy: tidy | compile_commands.json
-
-build compile_commands.json: compdb

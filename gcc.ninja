@@ -1,0 +1,7 @@
+# GCC configuration (default). Build only this one: ninja -f gcc.ninja
+
+name = gcc
+cxx = g++
+std = -std=c++26 -freflection
+
+include common.ninja

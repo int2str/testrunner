@@ -13,35 +13,37 @@
 // See LICENSE for a copy of the GNU General Public License or see
 // it online at <http://www.gnu.org/licenses/>.
 
-#include "testrunner/testrunner.h"
+#include "testrunner/testrunner.hh"
 
 #include <algorithm>
 #include <chrono>
 #include <cstddef>  // IWYU pragma: keep; For size_t
-#include <format>
-#include <iostream>
+#include <optional>
 #include <print>
 #include <ranges>
 #include <source_location>
+#include <string>
 #include <string_view>
 
 namespace TestRunner::detail {
 
 using namespace std::literals;
+
 constexpr auto GREEN = "\033[32m"sv;
 constexpr auto RED   = "\033[31m"sv;
 constexpr auto NOCOL = "\033[0m"sv;
 
+constexpr auto SEPARATOR_WIDTH = 72U;
+
 Test::Test(std::string_view name, std::source_location location,
-           bool expected_to_pass)
+           bool expected_to_pass) noexcept
     : name_(name), location_(location), expected_to_pass_(expected_to_pass) {}
 
 [[nodiscard]] auto Test::run(OutputMode output, size_t max_name_length) const
     -> bool {
-  using clock                = std::chrono::high_resolution_clock;
-  const auto test_started_at = clock::now();
+  using clock = std::chrono::high_resolution_clock;
 
-  const auto print_timing = [&] {
+  const auto print_timing = [&, test_started_at = clock::now()] -> void {
     if (output == OutputMode::TIMING) {
       const auto elapsed =
           std::chrono::duration<double>(clock::now() - test_started_at);
@@ -49,66 +51,59 @@ Test::Test(std::string_view name, std::source_location location,
     }
   };
 
-  const auto print_name_if_not_verbose = [&] {
+  const auto print_name_if_not_verbose = [&] -> void {
     if (output < OutputMode::VERBOSE) std::print("{} ... ", name_);
   };
 
-  if (output >= OutputMode::VERBOSE)
+  if (output >= OutputMode::VERBOSE) {
     std::print("{}{} | ", name_,
                std::string(max_name_length - name_.length(), ' '));
-
-  if (expected_to_pass_) {
-    try {
-      run_internal();
-      print_timing();
-      if (output >= OutputMode::VERBOSE) std::println("{}PASS{}", GREEN, NOCOL);
-      return true;
-    } catch (const char* err) {
-      print_name_if_not_verbose();
-      std::println("{}FAIL{}", RED, NOCOL);
-      std::cerr << std::format("{}:{}:{} assertion failed: {}\n",
-                               location_.file_name(), location_.line(),
-                               location_.column(), err);
-      return false;
-    } catch (const std::source_location& loc) {
-      print_name_if_not_verbose();
-      std::println("{}FAIL{}", RED, NOCOL);
-      std::cerr << std::format("{}:{}: assertion failed at {}:{}\n",
-                               location_.file_name(), location_.line(),
-                               loc.file_name(), loc.line());
-      return false;
-    }
-
-  } else {
-    try {
-      run_internal();
-      print_name_if_not_verbose();
-      std::println("{}PASSED - It shouldn't have!{}", RED, NOCOL);
-      std::cerr << std::format("{}:{}: test failed\n", location_.file_name(),
-                               location_.line());
-      return false;
-    } catch (const char*) {
-      print_timing();
-      if (output >= OutputMode::VERBOSE)
-        std::println("{}PASS (failed as expected){}", GREEN, NOCOL);
-      return true;
-    } catch (const std::source_location&) {
-      print_timing();
-      if (output >= OutputMode::VERBOSE)
-        std::println("{}PASS (failed as expected){}", GREEN, NOCOL);
-      return true;
-    }
   }
+
+  std::optional<AssertionFailure> failure;
+  try {
+    run_internal();
+  } catch (const AssertionFailure& caught) {
+    failure = caught;
+  }
+
+  if (failure.has_value() != expected_to_pass_) {
+    print_timing();
+    if (output >= OutputMode::VERBOSE) {
+      std::println("{}{}{}", GREEN,
+                   expected_to_pass_ ? "PASS" : "PASS (failed as expected)",
+                   NOCOL);
+    }
+    return true;
+  }
+
+  print_name_if_not_verbose();
+  if (failure) {
+    // Report the assertion's location, in the compiler's "file:line:col:" form.
+    std::println("{}FAIL{}", RED, NOCOL);
+    std::println(stderr, "{}:{}:{}: {}", failure->where.file_name(),
+                 failure->where.line(), failure->where.column(),
+                 failure->what());
+  } else {
+    // A must-fail test that passed has no assertion location; use the test's.
+    std::println("{}PASSED - It shouldn't have!{}", RED, NOCOL);
+    std::println(stderr, "{}:{}: test was expected to fail",
+                 location_.file_name(), location_.line());
+  }
+  return false;
 }
 
 [[nodiscard]] auto Test::name() const -> std::string_view { return name_; }
 
-void Runner::add(const Test* p_test) { get().tests_.push_back(p_test); }
+void Runner::add(const Test* p_test) noexcept {
+  get().tests_.push_back(p_test);
+}
+
 auto Runner::run(const Parameters& parameters) -> size_t {
   return get().runTests(parameters);
 }
 
-auto Runner::get() -> Runner& {
+auto Runner::get() noexcept -> Runner& {
   static Runner test_runner;
   return test_runner;
 }
@@ -119,31 +114,34 @@ auto Runner::get() -> Runner& {
   auto failed = size_t{};
 
   if (parameters.output_mode >= OutputMode::VERBOSE) {
-    if (parameters.test_name.empty())
+    if (parameters.test_name.empty()) {
       std::println("Running {} test(s) ...", tests_.size());
-    else
+    } else {
       std::println("Running tests matching '{}' ...", parameters.test_name);
-    std::println("{}", std::string(72, '-'));
+    }
+    std::println("{}", std::string(SEPARATOR_WIDTH, '-'));
   }
 
-  const auto max_name_length = [&] -> size_t {
-    auto it = std::ranges::max_element(
-        tests_, {}, [](const Test* t) { return t->name().length(); });
-    return (it != tests_.end()) ? (*it)->name().length() : size_t{};
-  }();
+  const auto max_name_length =
+      std::ranges::fold_left(tests_                                    //
+                                 | std::views::transform(&Test::name)  //
+                                 | std::views::transform(std::ranges::size),
+                             size_t{}, std::ranges::max);
 
   using clock                 = std::chrono::high_resolution_clock;
   const auto tests_started_at = clock::now();
 
-  for (const auto* test : tests_) {
-    if (parameters.test_name.empty() or
-        test->name().starts_with(parameters.test_name)) {
-      if (test->run(parameters.output_mode, max_name_length)) {
-        ++passed;
-      } else {
-        ++failed;
-        if (parameters.on_error == OnError::FAIL) break;
-      }
+  const auto test_included = [&](const auto* test) -> bool {
+    return (parameters.test_name.empty() or
+            test->name().starts_with(parameters.test_name));
+  };
+
+  for (const auto* test : tests_ | std::views::filter(test_included)) {
+    if (test->run(parameters.output_mode, max_name_length)) {
+      ++passed;
+    } else {
+      ++failed;
+      if (parameters.on_error == OnError::FAIL) break;
     }
   }
 
@@ -156,11 +154,10 @@ auto Runner::get() -> Runner& {
   }
 
   if (parameters.output_mode >= OutputMode::VERBOSE)
-    std::println("{}", std::string(72, '-'));
+    std::println("{}", std::string(SEPARATOR_WIDTH, '-'));
 
-  if (parameters.output_mode != OutputMode::QUIET) {
-    if (passed == tests_.size())
-      std::println("All done. {} test(s) passed.", passed);
+  if (parameters.output_mode != OutputMode::QUIET and passed == tests_.size()) {
+    std::println("All done. {} test(s) passed.", passed);
   }
 
   if (failed != 0 or

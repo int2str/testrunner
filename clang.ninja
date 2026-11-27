@@ -1,0 +1,8 @@
+# Clang configuration. Build only this one: ninja -f clang.ninja
+# Note: Clang does not support C++26 reflection yet.
+
+name = clang
+cxx = clang++
+std = -std=c++26
+
+include common.ninja
