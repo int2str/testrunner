@@ -753,28 +753,43 @@ inline auto seconds_now() noexcept -> double {
          (static_cast<double>(now.tv_nsec) / NANOSECONDS_PER_SECOND);
 }
 
+struct OutputStreams {
+  std::FILE* out = stdout;
+  std::FILE* err = stderr;
+};
+
 inline auto run_test(const TestCase& test_case, OutputMode output,
-                     std::size_t max_name_length) -> bool {
+                     std::size_t max_name_length,
+                     OutputStreams streams = {}) -> bool {
   const auto started_at = seconds_now();
 
   const auto print_timing = [&] -> void {
     if (output == OutputMode::TIMING) {
       constexpr std::size_t TIMING_WIDTH = 7;
-      write_seconds<TIMING_WIDTH>(stdout, seconds_now() - started_at);
-      write(stdout, " | ");
+      write_seconds<TIMING_WIDTH>(streams.out, seconds_now() - started_at);
+      write(streams.out, " | ");
     }
   };
 
   const auto print_name_if_not_verbose = [&] -> void {
     if (output < OutputMode::VERBOSE) {
-      print(stdout, test_case.name, " ... ");
+      print(streams.out, test_case.name, " ... ");
     }
   };
 
+  const auto report_unexpected = [&](std::string_view prefix,
+                                     std::string_view detail = {}) -> bool {
+    print_name_if_not_verbose();
+    print(streams.out, RED, "FAIL", NOCOL, "\n");
+    print(streams.err, test_case.location.file_name(), ":",
+          test_case.location.line(), ": ", prefix, detail, "\n");
+    return false;
+  };
+
   if (output >= OutputMode::VERBOSE) {
-    write(stdout, test_case.name);
-    write_spaces(stdout, max_name_length - test_case.name.size());
-    write(stdout, " | ");
+    write(streams.out, test_case.name);
+    write_spaces(streams.out, max_name_length - test_case.name.size());
+    write(streams.out, " | ");
   }
 
   std::optional<AssertionFailure> failure;
@@ -782,12 +797,16 @@ inline auto run_test(const TestCase& test_case, OutputMode output,
     test_case.function();
   } catch (const AssertionFailure& caught) {
     failure = caught;
+  } catch (const std::exception& caught) {
+    return report_unexpected("unhandled exception: ", caught.what());
+  } catch (...) {
+    return report_unexpected("unhandled non-std::exception");
   }
 
   if (failure.has_value() != test_case.expected_to_pass) {
     print_timing();
     if (output >= OutputMode::VERBOSE) {
-      print(stdout, GREEN,
+      print(streams.out, GREEN,
             test_case.expected_to_pass ? "PASS" : "PASS (failed as expected)",
             NOCOL, "\n");
     }
@@ -797,13 +816,13 @@ inline auto run_test(const TestCase& test_case, OutputMode output,
   print_name_if_not_verbose();
   if (failure) {
     // Report the assertion's location, in the compiler's "file:line:col:" form.
-    print(stdout, RED, "FAIL", NOCOL, "\n");
-    print(stderr, failure->where.file_name(), ":", failure->where.line(), ":",
-          failure->where.column(), ": ", failure->what(), "\n");
+    print(streams.out, RED, "FAIL", NOCOL, "\n");
+    print(streams.err, failure->where.file_name(), ":", failure->where.line(),
+          ":", failure->where.column(), ": ", failure->what(), "\n");
   } else {
     // A must-fail test that passed has no assertion location; use the test's.
-    print(stdout, RED, "PASSED - It shouldn't have!", NOCOL, "\n");
-    print(stderr, test_case.location.file_name(), ":",
+    print(streams.out, RED, "PASSED - It shouldn't have!", NOCOL, "\n");
+    print(streams.err, test_case.location.file_name(), ":",
           test_case.location.line(), ": test was expected to fail\n");
   }
   return false;

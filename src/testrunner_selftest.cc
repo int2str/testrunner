@@ -17,9 +17,12 @@
 // compiles to nothing and the test binary reports 0 tests.
 #ifdef __cpp_impl_reflection
 
+#include <array>
 #include <concepts>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
+#include <source_location>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -294,6 +297,112 @@ void testrunner_print(std::string& out, const Explosive& /*unused*/) {
             std::string{"expect_eq: values differ\n"
                         "  lhs: <exception while printing value>\n"
                         "  rhs: <exception while printing value>"});
+}
+
+// --- Runner exception handling ----------------------------------------------
+
+class TempFile {
+ public:
+  TempFile() : file_(std::tmpfile()) {
+    assert_true(file_ != nullptr, "std::tmpfile failed");
+  }
+  ~TempFile() {
+    if (file_ != nullptr) {
+      (void)std::fclose(file_);
+    }
+  }
+  TempFile(const TempFile&)                    = delete;
+  auto operator=(const TempFile&) -> TempFile& = delete;
+  TempFile(TempFile&&)                         = delete;
+  auto operator=(TempFile&&) -> TempFile&      = delete;
+
+  [[nodiscard]] auto get() const -> std::FILE* { return file_; }
+
+  [[nodiscard]] auto read_all() const -> std::string {
+    std::rewind(file_);
+    std::string contents;
+    std::array<char, 256> buffer{};
+    while (const std::size_t count =
+               std::fread(buffer.data(), 1, buffer.size(), file_)) {
+      contents.append(buffer.data(), count);
+    }
+    return contents;
+  }
+
+ private:
+  std::FILE* file_ = nullptr;
+};
+
+struct RunOutput {
+  bool passed = false;
+  std::string out;
+  std::string err;
+};
+
+auto run_isolated(const detail::TestCase& test_case, OutputMode mode)
+    -> RunOutput {
+  const TempFile out;
+  const TempFile err;
+  const bool passed = detail::run_test(test_case, mode, test_case.name.size(),
+                                       {.out = out.get(), .err = err.get()});
+  return {.passed = passed, .out = out.read_all(), .err = err.read_all()};
+}
+
+[[=test]] void unhandled_std_exception_fails_test() {
+  const detail::TestCase test_case{
+      .name             = "suite::throws_std",
+      .location         = std::source_location::current(),
+      .expected_to_pass = true,
+      .function         = [] { throw std::out_of_range("bad index"); },
+  };
+
+  const auto compact = run_isolated(test_case, OutputMode::COMPACT);
+  assert_false(compact.passed);
+  assert_true(compact.out.starts_with("suite::throws_std ... "), compact.out);
+  assert_true(compact.out.contains("FAIL") and compact.out.ends_with('\n'),
+              compact.out);
+  assert_true(compact.err.contains("unhandled exception: bad index"),
+              compact.err);
+
+  const auto verbose = run_isolated(test_case, OutputMode::VERBOSE);
+  assert_false(verbose.passed);
+  assert_true(verbose.out.starts_with("suite::throws_std | "), verbose.out);
+  assert_true(verbose.out.contains("FAIL") and verbose.out.ends_with('\n'),
+              verbose.out);
+  assert_true(verbose.err.contains("unhandled exception: bad index"),
+              verbose.err);
+}
+
+[[=test]] void unhandled_non_std_exception_fails_test() {
+  const detail::TestCase test_case{
+      .name             = "suite::throws_int",
+      .location         = std::source_location::current(),
+      .expected_to_pass = true,
+      .function         = [] { throw 42; },
+  };
+
+  const auto result = run_isolated(test_case, OutputMode::COMPACT);
+  assert_false(result.passed);
+  assert_true(result.out.starts_with("suite::throws_int ... "), result.out);
+  assert_true(result.out.contains("FAIL") and result.out.ends_with('\n'),
+              result.out);
+  assert_true(result.err.contains("unhandled non-std::exception"), result.err);
+}
+
+[[=test]] void unhandled_exception_fails_must_fail_test() {
+  const detail::TestCase test_case{
+      .name             = "suite::must_fail_throws_std",
+      .location         = std::source_location::current(),
+      .expected_to_pass = false,
+      .function         = [] { throw std::runtime_error("unexpected"); },
+  };
+
+  const auto result = run_isolated(test_case, OutputMode::VERBOSE);
+  assert_false(result.passed);
+  assert_true(result.out.contains("FAIL") and result.out.ends_with('\n'),
+              result.out);
+  assert_true(result.err.contains("unhandled exception: unexpected"),
+              result.err);
 }
 
 consteval { register_tests(); }
