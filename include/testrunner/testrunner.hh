@@ -769,7 +769,7 @@ inline void write_seconds(std::FILE* out, double seconds) noexcept {
   if (text.size() < Width) {
     write_spaces(out, Width - text.size());
   }
-  print(out, text, "s");
+  detail::print(out, text, "s");
 }
 
 inline auto seconds_now() noexcept -> double {
@@ -800,16 +800,16 @@ inline auto run_test(const TestCase& test_case, OutputMode output,
 
   const auto print_name_if_not_verbose = [&] -> void {
     if (output < OutputMode::VERBOSE) {
-      print(streams.out, test_case.name, " ... ");
+      detail::print(streams.out, test_case.name, " ... ");
     }
   };
 
   const auto report_unexpected = [&](std::string_view prefix,
                                      std::string_view detail = {}) -> bool {
     print_name_if_not_verbose();
-    print(streams.out, RED, "FAIL", NOCOL, "\n");
-    print(streams.err, test_case.location.file_name(), ":",
-          test_case.location.line(), ": ", prefix, detail, "\n");
+    detail::print(streams.out, RED, "FAIL", NOCOL, "\n");
+    detail::print(streams.err, test_case.location.file_name(), ":",
+                  test_case.location.line(), ": ", prefix, detail, "\n");
     return false;
   };
 
@@ -833,9 +833,10 @@ inline auto run_test(const TestCase& test_case, OutputMode output,
   if (failure.has_value() != test_case.expected_to_pass) {
     print_timing();
     if (output >= OutputMode::VERBOSE) {
-      print(streams.out, GREEN,
-            test_case.expected_to_pass ? "PASS" : "PASS (failed as expected)",
-            NOCOL, "\n");
+      detail::print(
+          streams.out, GREEN,
+          test_case.expected_to_pass ? "PASS" : "PASS (failed as expected)",
+          NOCOL, "\n");
     }
     return true;
   }
@@ -843,14 +844,15 @@ inline auto run_test(const TestCase& test_case, OutputMode output,
   print_name_if_not_verbose();
   if (failure) {
     // Report the assertion's location, in the compiler's "file:line:col:" form.
-    print(streams.out, RED, "FAIL", NOCOL, "\n");
-    print(streams.err, failure->where.file_name(), ":", failure->where.line(),
-          ":", failure->where.column(), ": ", failure->what(), "\n");
+    detail::print(streams.out, RED, "FAIL", NOCOL, "\n");
+    detail::print(streams.err, failure->where.file_name(), ":",
+                  failure->where.line(), ":", failure->where.column(), ": ",
+                  failure->what(), "\n");
   } else {
     // A must-fail test that passed has no assertion location; use the test's.
-    print(streams.out, RED, "PASSED - It shouldn't have!", NOCOL, "\n");
-    print(streams.err, test_case.location.file_name(), ":",
-          test_case.location.line(), ": test was expected to fail\n");
+    detail::print(streams.out, RED, "PASSED - It shouldn't have!", NOCOL, "\n");
+    detail::print(streams.err, test_case.location.file_name(), ":",
+                  test_case.location.line(), ": test was expected to fail\n");
   }
   return false;
 }
@@ -871,7 +873,7 @@ inline auto Runner::get() noexcept -> Runner& {
 }
 
 inline void print_separator() {
-  print(stdout, std::string(SEPARATOR_WIDTH, '-'), "\n");
+  detail::print(stdout, std::string(SEPARATOR_WIDTH, '-'), "\n");
 }
 
 struct Results {
@@ -894,14 +896,15 @@ inline void print_summary(const Parameters& parameters,
   }
 
   if (mode != OutputMode::QUIET and results.passed == results.total) {
-    print(stdout, "All done. ", results.passed, " test(s) passed.\n");
+    detail::print(stdout, "All done. ", results.passed, " test(s) passed.\n");
   }
 
   if (results.failed != 0 or
       (results.skipped() != 0 and mode != OutputMode::QUIET)) {
-    print(stdout, results.passed, " tests passed, ", results.failed, " failed");
+    detail::print(stdout, results.passed, " tests passed, ", results.failed,
+                  " failed");
     if (results.skipped() != 0) {
-      print(stdout, " (", results.skipped(), " skipped)");
+      detail::print(stdout, " (", results.skipped(), " skipped)");
     }
     write(stdout, "\n");
   }
@@ -917,10 +920,10 @@ inline auto Runner::run_tests(const Parameters& parameters) const
     -> std::size_t {
   if (parameters.output_mode >= OutputMode::VERBOSE) {
     if (parameters.test_name.empty()) {
-      print(stdout, "Running ", tests_.size(), " test(s) ...\n");
+      detail::print(stdout, "Running ", tests_.size(), " test(s) ...\n");
     } else {
-      print(stdout, "Running tests matching '", parameters.test_name,
-            "' ...\n");
+      detail::print(stdout, "Running tests matching '", parameters.test_name,
+                    "' ...\n");
     }
     print_separator();
   }
@@ -950,7 +953,8 @@ inline auto Runner::run_tests(const Parameters& parameters) const
   results.seconds = seconds_now() - started_at;
 
   if (!parameters.test_name.empty() and results.skipped() == results.total) {
-    print(stderr, "No test matching '", parameters.test_name, "' found.\n");
+    detail::print(stderr, "No test matching '", parameters.test_name,
+                  "' found.\n");
     return 1;
   }
 
@@ -959,16 +963,17 @@ inline auto Runner::run_tests(const Parameters& parameters) const
 }
 
 inline void usage(std::string_view program, std::FILE* out = stdout) {
-  print(out, "Usage: ", program,
-        " [-v] [-t] [-q] [-c] [-1 <test_name>] [-h]\n\n"
-        "  -1  Run only tests whose name starts with <test_name>\n"
-        "  -c  Continue after a test fails\n"
-        "  -v  Verbose output; lists all test results\n"
-        "  -t  Verbose output with timing for each test\n"
-        "  -q  Quiet mode; only reports failures\n"
-        "  -h  Show this help message\n\n"
-        "      Default output mode is 'compact', which reports test\n"
-        "      statistics. Use -q for less detail and -v for more.\n\n");
+  detail::print(
+      out, "Usage: ", program,
+      " [-v] [-t] [-q] [-c] [-1 <test_name>] [-h]\n\n"
+      "  -1  Run only tests whose name starts with <test_name>\n"
+      "  -c  Continue after a test fails\n"
+      "  -v  Verbose output; lists all test results\n"
+      "  -t  Verbose output with timing for each test\n"
+      "  -q  Quiet mode; only reports failures\n"
+      "  -h  Show this help message\n\n"
+      "      Default output mode is 'compact', which reports test\n"
+      "      statistics. Use -q for less detail and -v for more.\n\n");
 }
 
 }  // namespace testrunner::detail

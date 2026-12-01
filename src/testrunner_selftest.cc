@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <limits>
 #include <optional>
+#include <print>  // std::print must not clash with detail::print via ADL
 #include <source_location>
 #include <stdexcept>
 #include <string>
